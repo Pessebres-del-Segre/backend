@@ -1,0 +1,82 @@
+import os
+import secrets
+import tempfile
+import unittest
+from unittest.mock import patch
+
+from fastapi.testclient import TestClient
+import server
+
+
+class TestNadal(unittest.TestCase):
+    def setUp(self):
+        tmp = self.enterContext(tempfile.TemporaryDirectory())
+        self.enterContext(patch.object(server, "DB", tmp + "/test.sqlite"))
+        token = secrets.token_hex()
+        self.enterContext(patch.dict(os.environ, NADAL_ADMIN_TOKEN=token, NADAL_YEAR="2026", OPENAI_API_KEY=""))
+        self.auth = {"Authorization": "Bearer " + token}
+        self.client = self.enterContext(TestClient(server.app, base_url="http://testserver/api/nadal/"))
+
+    def test_shops(self):
+        path = "admin/2026"
+        data = {"nom": "Prova", "adreca": "Plaça"}
+        self.assertEqual(self.client.post(path, json=data).status_code, 401)
+        self.client.post("admin/2025", json=data, headers=self.auth)
+        self.assertEqual(self.client.get("botigues").json()["shops"], [])
+        self.client.post(path, json=data, headers=self.auth)
+        shops = self.client.get("botigues").json()["shops"]
+        self.assertEqual(len(shops), 1)
+        item = path + "/" + shops[0]["id"]
+        self.client.put(item, json={"nom": "Nova"}, headers=self.auth)
+        self.assertEqual(self.client.get("botigues").json()["shops"][0]["nom"], "Nova")
+        self.client.delete(item, headers=self.auth)
+        self.assertEqual(self.client.get("botigues").json()["shops"], [])
+
+    def test_ballot(self):
+        ballot = self.client.post("ballot").json()
+        self.assertEqual(len({c["id"] for c in ballot["choices"]}), 4)
+        vote = {"token": ballot["token"], "id": -1}
+        self.assertEqual(self.client.post("vote", json=vote).status_code, 409)
+        vote["id"] = ballot["choices"][0]["id"]
+        self.assertEqual(self.client.post("vote", json=vote).status_code, 200)
+        self.assertEqual(self.client.post("vote", json=vote).status_code, 409)
+        top = self.client.post("top").json()
+        self.assertEqual(len(top), 5)
+        self.assertEqual(top[0]["votes"], 1)
+        self.assertEqual(top[0]["text"], ballot["choices"][0]["text"])
+
+    def test_moderation(self):
+        data = {"text": "Per Nadal, un estel al portal."}
+        self.assertEqual(self.client.post("submit", json=data).status_code, 503)
+        with patch.object(server, "approved", side_effect=[False, True]):
+            for code in [422, 201, 409]:
+                self.assertEqual(self.client.post("submit", json=data).status_code, code)
+
+    def test_phrase_management(self):
+        path = "admin/phrases"
+        data = {"text": "Quan arriba Nadal, brilla el portal."}
+        self.assertEqual(self.client.get(path).status_code, 401)
+        self.assertEqual(self.client.post(path, json=data).status_code, 401)
+        with patch.object(server, "approved", return_value=True):
+            self.assertEqual(self.client.post("submit", json=data).status_code, 201)
+        rows = self.client.get(path, headers=self.auth).json()
+        self.assertEqual(rows[0]["origin"], "user")
+        item = path + "/" + str(rows[0]["id"])
+        self.assertEqual(self.client.delete(item).status_code, 401)
+        self.assertEqual(self.client.delete(path + "/1", headers=self.auth).status_code, 404)
+        self.assertEqual(self.client.post(path, headers=self.auth, json=data).status_code, 409)
+        import sqlite3
+        from contextlib import closing
+        with closing(sqlite3.connect(server.DB)) as db, db:
+            db.execute("INSERT INTO ballots VALUES('test',?,4102444800)", (str([r["id"] for r in rows[:4]]),))
+            db.execute("UPDATE phrases SET votes=12 WHERE id=?", (rows[0]["id"],))
+        self.assertEqual(self.client.post("top").json()[0]["votes"], 12)
+        self.assertEqual(self.client.delete(item, headers=self.auth).status_code, 204)
+        self.assertEqual(self.client.post("top").json()[0]["votes"], 0)
+        new = self.client.post(path, headers=self.auth, json=data)
+        self.assertEqual(new.status_code, 201)
+        self.assertEqual(new.json()["origin"], "admin")
+        self.assertNotEqual(new.json()["id"], rows[0]["id"])
+        self.assertEqual(self.client.post("vote", json={"token":"test","id":rows[0]["id"]}).status_code, 410)
+        server.init()
+        self.assertEqual(self.client.get(path, headers=self.auth).json()[0], new.json())
