@@ -43,6 +43,14 @@ def init():
                 id TEXT PRIMARY KEY, year INTEGER, name TEXT, address TEXT, UNIQUE(year,name));
             CREATE TABLE IF NOT EXISTS phrases(
                 id INTEGER PRIMARY KEY, text TEXT, normalized TEXT UNIQUE, votes INTEGER DEFAULT 0);
+            CREATE TABLE IF NOT EXISTS phrase_reviews(
+                id INTEGER PRIMARY KEY AUTOINCREMENT, text TEXT NOT NULL,
+                normalized TEXT NOT NULL UNIQUE, reason TEXT NOT NULL,
+                submitted_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP);
+            CREATE TRIGGER IF NOT EXISTS clear_published_review
+                AFTER INSERT ON phrases BEGIN
+                    DELETE FROM phrase_reviews WHERE normalized=NEW.normalized;
+                END;
             CREATE TABLE IF NOT EXISTS ballots(token TEXT PRIMARY KEY, choices TEXT, expires INTEGER);
         """)
         db.execute("BEGIN IMMEDIATE")
@@ -114,11 +122,15 @@ def action(db, path, body):
         if db.execute("SELECT 1 FROM phrases WHERE normalized=?", (key(text),)).fetchone():
             return 409, {}
         try:
-            allowed = approved(text)
+            reason = None if approved(text) else "rejected"
         except (RuntimeError, OSError, ValueError, KeyError, TypeError, IndexError):
-            return 503, {}
-        if not allowed:
-            return 422, {}
+            reason = "unavailable"
+        if reason:
+            db.execute("""
+                INSERT OR IGNORE INTO phrase_reviews(text, normalized, reason)
+                SELECT ?, ?, ? WHERE NOT EXISTS (SELECT 1 FROM phrases WHERE normalized=?)
+            """, (text, key(text), reason, key(text)))
+            return 202, {"pending": True}
         inserted = db.execute("INSERT OR IGNORE INTO phrases(text,normalized) VALUES(?,?)",
                               (text, key(text)))
         return (201 if inserted.rowcount else 409), {}
@@ -184,6 +196,28 @@ def phrases():
         return [dict(row) for row in db.execute("""
             SELECT id,text,votes,origin FROM phrases WHERE text IS NOT NULL ORDER BY origin='seed', id DESC
         """)]
+
+
+@api.get("/admin/reviews", dependencies=[Depends(admin)])
+def list_reviews():
+    with closing(sqlite3.connect(DB)) as db:
+        db.row_factory = sqlite3.Row
+        return JSONResponse([dict(row) for row in db.execute("""
+            SELECT id, text, reason, submitted_at FROM phrase_reviews ORDER BY id DESC
+        """)], headers={"Cache-Control": "no-store"})
+
+
+@api.post("/admin/reviews/{review_id}/publish", dependencies=[Depends(admin)], status_code=201)
+def publish_review(review_id: int):
+    with closing(sqlite3.connect(DB)) as db, db:
+        db.execute("BEGIN IMMEDIATE")
+        row = db.execute("SELECT text, normalized FROM phrase_reviews WHERE id=?", (review_id,)).fetchone()
+        if row is None:
+            raise HTTPException(404)
+        text, normalized = row
+        result = db.execute("INSERT INTO phrases(text,normalized,origin) VALUES(?,?,'admin')",
+                            (text, normalized))
+        return {"id": result.lastrowid, "text": text, "origin": "admin", "votes": 0}
 
 
 @api.post("/admin/phrases", dependencies=[Depends(admin)], status_code=201)

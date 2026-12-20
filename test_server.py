@@ -60,10 +60,33 @@ class TestNadal(unittest.TestCase):
 
     def test_moderation(self):
         data = {"text": "Per Nadal, un estel al portal."}
-        self.assertEqual(self.client.post("submit", json=data).status_code, 503)
+        self.assertEqual(self.client.post("submit", json=data).status_code, 202)
         with patch.object(server, "approved", side_effect=[False, True]):
-            for code in [422, 201, 409]:
+            for code in [202, 201, 409]:
                 self.assertEqual(self.client.post("submit", json=data).status_code, code)
+
+    def test_manual_review(self):
+        path = "admin/reviews"
+        text = "Per Nadal, un estel al portal."
+        with patch.object(server, "approved", return_value=False):
+            for _ in range(2):
+                response = self.client.post("submit", json={"text": text})
+                self.assertEqual(response.status_code, 202)
+                self.assertTrue(response.json()["pending"])
+        self.assertNotIn(text, [row["text"] for row in self.client.post("top").json()])
+        self.assertEqual(self.client.get(path).status_code, 401)
+        reviews = self.client.get(path, headers=self.auth).json()
+        self.assertEqual(len(reviews), 1)
+        self.assertEqual(reviews[0]["reason"], "rejected")
+        publish = f'{path}/{reviews[0]["id"]}/publish'
+        self.assertEqual(self.client.post(publish).status_code, 401)
+        result = self.client.post(publish, headers=self.auth)
+        self.assertEqual(result.status_code, 201)
+        self.assertEqual(result.json()["text"], text)
+        self.assertEqual(self.client.get(path, headers=self.auth).json(), [])
+        self.assertEqual(self.client.post(publish, headers=self.auth).status_code, 404)
+        phrases = self.client.get("admin/phrases", headers=self.auth).json()
+        self.assertEqual(phrases[0], result.json())
 
     def test_phrase_management(self):
         path = "admin/phrases"

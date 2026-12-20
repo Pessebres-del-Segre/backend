@@ -20,7 +20,7 @@ només l'API FastAPI amb SQLite persistent.
   El panell permet preparar altres anys. Els vots i les frases són globals entre campanyes.
 - NADAL_DB indica el fitxer SQLite. Per defecte s'utilitza nadal.sqlite.
 - OPENAI_API_KEY habilita la revisió amb api.openai.com. OPENAI_MODEL permet canviar
-  gpt-4.1-mini. Si falla la revisió, la proposta no es desa. El servei extern rep la frase.
+  gpt-4.1-mini. Les propostes que no superen la revisió queden pendents al panell d’administració. El servei extern rep la frase.
   No incloguis claus al frontend, al repositori ni als enllaços.
 
 Cada papereta caduca al cap de 15 minuts i admet un vot. No s'identifica el
