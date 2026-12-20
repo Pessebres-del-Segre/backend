@@ -15,7 +15,20 @@ class TestNadal(unittest.TestCase):
         token = secrets.token_hex()
         self.enterContext(patch.dict(os.environ, NADAL_ADMIN_TOKEN=token, NADAL_YEAR="2026", OPENAI_API_KEY=""))
         self.auth = {"Authorization": "Bearer " + token}
-        self.client = self.enterContext(TestClient(server.app, base_url="http://testserver/api/nadal/"))
+        self.client = self.enterContext(TestClient(server.app, base_url="http://testserver/water-governance/"))
+
+    def test_proxy_and_cors(self):
+        self.assertEqual(self.client.get("").json(), {"status": "ok"})
+        self.assertEqual(self.client.post("http://testserver/top").json(),
+                         self.client.post("top").json())
+        origin = os.getenv("NADAL_ORIGIN", "https://pessebres-del-segre.github.io")
+        headers = {"Origin": origin, "Access-Control-Request-Method": "PUT",
+                   "Access-Control-Request-Headers": "authorization,content-type"}
+        response = self.client.options("admin/2026/1", headers=headers)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.headers["access-control-allow-origin"], origin)
+        headers["Origin"] = "https://example.org"
+        self.assertEqual(self.client.options("admin/2026/1", headers=headers).status_code, 400)
 
     def test_shops(self):
         path = "admin/2026"

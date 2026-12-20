@@ -2,12 +2,11 @@ services:
   nadal:
     build:
       context: .
-      additional_contexts:
-        repte: "${REPTE_CONTEXT:-https://github.com/Pessebres-del-Segre/repte.git#ac1bc1dbc21987a955c83f0b7bc12e79f1775ed9}"
     restart: unless-stopped
     expose:
       - "8765"
     environment:
+      NADAL_ORIGIN: "${NADAL_ORIGIN:-https://pessebres-del-segre.github.io}"
       NADAL_YEAR: "${NADAL_YEAR:-}"
       NADAL_ADMIN_TOKEN: "${NADAL_ADMIN_TOKEN:-}"
       OPENAI_API_KEY: "${OPENAI_API_KEY:-}"

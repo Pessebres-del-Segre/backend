@@ -9,10 +9,8 @@ python -m uvicorn server:app --port 8765 --no-access-log
 ```
 
 En desenvolupament, arrenca també Angular amb `npm start` des de repte.
-En producció, instal·la requirements.txt, compila Angular amb `npm run build`
-(base /) i defineix NADAL_WEB amb la ruta absoluta de dist/repte-pessebre-frontend/browser.
-FastAPI servirà el joc i /api/nadal al mateix origen. GitHub Pages tot sol
-no executa l'API. Utilitza HTTPS i un volum persistent per a SQLite.
+En producció, GitHub Pages serveix Angular a /repte/#/ i Coolify serveix
+només l'API FastAPI amb SQLite persistent.
 
 ## Configuració del servidor
 
@@ -41,24 +39,20 @@ pertanyen al conjunt inicial.
 
 ## Desplegament amb Coolify
 
-1. Crea una aplicació des de `Pessebres-del-Segre/backend`, branca `main`, amb
-   el mètode **Docker Compose** i el fitxer `/docker-compose.yml` a l'arrel.
-   Cal Docker Compose 2.17 o superior amb BuildKit i accés al repositori públic
-   `repte`, a Docker Hub, a npm i a PyPI.
-2. Assigna el domini HTTPS al servei `nadal`, port intern **8765**
-   (per exemple, `https://joc.exemple.cat:8765` al camp de domini de Coolify).
-   El proxy gestiona HTTPS. No cal publicar ports al servidor ni configurar CORS.
-3. Configura les variables de servidor descrites més amunt a Coolify.
-   Sense `NADAL_ADMIN_TOKEN` no es pot administrar el joc. Sense `OPENAI_API_KEY`
-   no s'accepten propostes públiques, però es pot votar. No desis claus a Git.
-4. Desplega una única rèplica. Comprova que apareix el joc a `/` i que
-   `curl -fsS -X POST https://joc.exemple.cat/api/nadal/top` retorna cinc refranys.
+1. Crea una aplicació Docker Compose des de `Pessebres-del-Segre/backend`,
+   branca `main`, fitxer `/docker-compose.yml`.
+2. Al servei `nadal`, tria HTTPS, domini `innwater.eurecatprojects.com`,
+   port intern `8765` i Path `/water-governance`. Exposa només aquest prefix.
+   El servidor accepta també rutes internes sense prefix si el proxy el retira.
+3. Configura `NADAL_ORIGIN` amb l'origen exacte d'Angular, sense ruta ni barra
+   final. El valor per defecte és `https://pessebres-del-segre.github.io`.
+   Configura les claus opcionals descrites més amunt i desplega una rèplica.
+4. Comprova l'estat i el rànquing amb aquestes ordres.
 
-La imatge compila Angular i FastAPI serveix el resultat des del mateix domini.
-Compose fixa el commit de `repte`. Per actualitzar el web, canvia el SHA de
-`repte` a `docker-compose.yml` o defineix `REPTE_CONTEXT` amb la URL completa
-`https://github.com/Pessebres-del-Segre/repte.git#main` i torna a construir.
-Un canvi al repositori del web per si sol no activa el desplegament del backend.
+```sh
+curl -fsS https://innwater.eurecatprojects.com/water-governance/
+curl -fsS -X POST https://innwater.eurecatprojects.com/water-governance/top
+```
 
 ### Persistència i còpies
 

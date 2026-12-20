@@ -8,8 +8,9 @@ import unicodedata
 import urllib.request
 from contextlib import asynccontextmanager, closing
 from datetime import date
-from fastapi import FastAPI, Depends, Header, HTTPException
+from fastapi import APIRouter, FastAPI, Depends, Header, HTTPException
 from fastapi.responses import JSONResponse
+from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field, ConfigDict
 DB = os.getenv("NADAL_DB", "nadal.sqlite")
 SEEDS = [
@@ -144,7 +145,20 @@ async def lifespan(app):
     yield
 
 
-app = FastAPI(title="Refranys de Nadal", lifespan=lifespan)
+app = FastAPI(title="Refranys de Nadal", lifespan=lifespan, docs_url=None,
+              redoc_url=None, openapi_url=None)
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=[os.getenv("NADAL_ORIGIN", "https://pessebres-del-segre.github.io")],
+    allow_methods=["GET", "POST", "PUT", "DELETE"],
+    allow_headers=["Authorization", "Content-Type"],
+)
+api = APIRouter()
+
+
+@api.get("/")
+def health():
+    return {"status": "ok"}
 
 
 def listing(year):
@@ -154,7 +168,7 @@ def listing(year):
         return {"year": year, "shops": [dict(row) for row in rows]}
 
 
-@app.get("/api/nadal/botigues")
+@api.get("/botigues")
 def shops():
     return listing(int(os.getenv("NADAL_YEAR") or date.today().year))
 
@@ -163,7 +177,7 @@ class Proposal(BaseModel):
     text: str = Field(max_length=160)
 
 
-@app.get("/api/nadal/admin/phrases", dependencies=[Depends(admin)])
+@api.get("/admin/phrases", dependencies=[Depends(admin)])
 def phrases():
     with closing(sqlite3.connect(DB)) as db:
         db.row_factory = sqlite3.Row
@@ -172,7 +186,7 @@ def phrases():
         """)]
 
 
-@app.post("/api/nadal/admin/phrases", dependencies=[Depends(admin)], status_code=201)
+@api.post("/admin/phrases", dependencies=[Depends(admin)], status_code=201)
 def add_phrase(data: Proposal):
     text = " ".join(data.text.split())
     if len(text) < 10 or not key(text):
@@ -185,7 +199,7 @@ def add_phrase(data: Proposal):
         return {"id": result.lastrowid, "text": text, "origin": "admin", "votes": 0}
 
 
-@app.delete("/api/nadal/admin/phrases/{phrase_id}", dependencies=[Depends(admin)], status_code=204)
+@api.delete("/admin/phrases/{phrase_id}", dependencies=[Depends(admin)], status_code=204)
 def remove_phrase(phrase_id: int):
     # Reserve the ID so an outstanding ballot can never vote for a replacement.
     with closing(sqlite3.connect(DB)) as db, db:
@@ -197,17 +211,17 @@ def remove_phrase(phrase_id: int):
             raise HTTPException(404)
 
 
-@app.get("/api/nadal/admin/{year}", dependencies=[Depends(admin)])
+@api.get("/admin/{year}", dependencies=[Depends(admin)])
 def manage(year: int):
     return listing(year)
 
 
-@app.post("/api/nadal/admin/{year}", dependencies=[Depends(admin)])
+@api.post("/admin/{year}", dependencies=[Depends(admin)])
 def create(year: int, shop: Shop):
     return save(year, secrets.token_hex(6), shop, True)
 
 
-@app.put("/api/nadal/admin/{year}/{shop_id}", dependencies=[Depends(admin)])
+@api.put("/admin/{year}/{shop_id}", dependencies=[Depends(admin)])
 def edit(year: int, shop_id: str, shop: Shop):
     return save(year, shop_id, shop, False)
 
@@ -225,7 +239,7 @@ def save(year, shop_id, shop, new):
     return listing(year)
 
 
-@app.delete("/api/nadal/admin/{year}/{shop_id}", dependencies=[Depends(admin)])
+@api.delete("/admin/{year}/{shop_id}", dependencies=[Depends(admin)])
 def delete(year: int, shop_id: str):
     with closing(sqlite3.connect(DB)) as db, db:
         db.execute("DELETE FROM shops WHERE year=? AND id=?", (year, shop_id))
@@ -239,12 +253,12 @@ def execute(path, body=None):
     return JSONResponse(result, status_code=status, headers={"Cache-Control": "no-store"})
 
 
-@app.post("/api/nadal/top")
+@api.post("/top")
 def ranking():
     return execute("/top")
 
 
-@app.post("/api/nadal/ballot")
+@api.post("/ballot")
 def ballot():
     return execute("/ballot")
 
@@ -254,17 +268,16 @@ class Vote(BaseModel):
     id: int = Field(strict=True)
 
 
-@app.post("/api/nadal/vote")
+@api.post("/vote")
 def vote(data: Vote):
     return execute("/vote", data.model_dump())
 
 
-@app.post("/api/nadal/submit")
+@api.post("/submit")
 def submit(data: Proposal):
     return execute("/submit", data.model_dump())
 
 
-# Mount the Angular production build last so /api stays on the same origin.
-if os.getenv("NADAL_WEB"):
-    from fastapi.staticfiles import StaticFiles
-    app.mount("/", StaticFiles(directory=os.environ["NADAL_WEB"], html=True))
+# Coolify pot conservar el prefix o eliminar-lo abans de reenviar la petició.
+app.include_router(api, prefix="/water-governance")
+app.include_router(api)
