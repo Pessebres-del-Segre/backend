@@ -89,8 +89,9 @@ def approved(text):
 
 
 def action(db, path, body):
-    if path == "/top":
-        rows = db.execute("SELECT text,votes FROM phrases WHERE text IS NOT NULL ORDER BY votes DESC,id LIMIT 5")
+    if path in ("/top", "/ranking"):
+        rows = db.execute("SELECT text,votes FROM phrases WHERE text IS NOT NULL ORDER BY votes DESC,id LIMIT ?",
+                          (5 if path == "/top" else -1,))
         return 200, [dict(row) for row in rows]
     if path == "/ballot":
         now = int(time.time())
@@ -288,8 +289,8 @@ def execute(path, body=None):
 
 
 @api.post("/top")
-def ranking():
-    return execute("/top")
+def ranking(all: bool = False):
+    return execute("/ranking" if all else "/top")
 
 
 @api.post("/ballot")

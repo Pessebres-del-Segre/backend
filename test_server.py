@@ -58,6 +58,13 @@ class TestNadal(unittest.TestCase):
         self.assertEqual(top[0]["votes"], 1)
         self.assertEqual(top[0]["text"], ballot["choices"][0]["text"])
 
+    def test_full_ranking(self):
+        top = self.client.post("top").json()
+        full = self.client.post("top?all=true").json()
+        self.assertEqual(len(top), 5)
+        self.assertGreater(len(full), 5)
+        self.assertEqual(full[:5], top)
+
     def test_moderation(self):
         data = {"text": "Per Nadal, un estel al portal."}
         self.assertEqual(self.client.post("submit", json=data).status_code, 202)
