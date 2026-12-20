@@ -45,6 +45,23 @@ class TestNadal(unittest.TestCase):
         self.client.delete(item, headers=self.auth)
         self.assertEqual(self.client.get("botigues").json()["shops"], [])
 
+    def test_shop_coordinates(self):
+        path = "admin/2026"
+        data = {"nom": "Forn"}
+        for point in ({"lat": 1}, {"lon": 2}, {"lat": 91, "lon": 0}, {"lat": 0, "lon": -181}):
+            self.assertEqual(self.client.post(path, headers=self.auth, json=data | point).status_code, 422)
+        shop = self.client.post(path, headers=self.auth, json=data).json()["shops"][0]
+        self.assertIsNone(shop["lat"])
+        item = path + "/" + shop["id"]
+        update = dict(nom="Forn Nou", lat=41.9, lon=0, revision=shop["revision"])
+        saved = self.client.put(item, headers=self.auth, json=update).json()["shops"][0]
+        self.assertEqual(saved["lon"], 0)
+        self.assertEqual(self.client.put(item, headers=self.auth, json=update).status_code, 412)
+        legacy = self.client.put(item, headers=self.auth, json=data).json()["shops"][0]
+        self.assertEqual(legacy["lat"], 41.9)
+        self.client.put(item, headers=self.auth, json=dict(data, lat=None, lon=None))
+        self.assertIsNone(self.client.get("botigues").json()["shops"][0]["lat"])
+
     def test_ballot(self):
         ballot = self.client.post("ballot").json()
         self.assertEqual(len({c["id"] for c in ballot["choices"]}), 4)

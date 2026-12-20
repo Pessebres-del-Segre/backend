@@ -11,7 +11,7 @@ from datetime import date
 from fastapi import APIRouter, FastAPI, Depends, Header, HTTPException
 from fastapi.responses import JSONResponse
 from fastapi.middleware.cors import CORSMiddleware
-from pydantic import BaseModel, Field, ConfigDict
+from pydantic import BaseModel, Field, ConfigDict, model_validator
 DB = os.getenv("NADAL_DB", "nadal.sqlite")
 SEEDS = [
     "Per Nadal, cada ovella al seu corral.",
@@ -54,6 +54,11 @@ def init():
             CREATE TABLE IF NOT EXISTS ballots(token TEXT PRIMARY KEY, choices TEXT, expires INTEGER);
         """)
         db.execute("BEGIN IMMEDIATE")
+        columns = {row[1] for row in db.execute("PRAGMA table_info(shops)")}
+        if "lat" not in columns:
+            db.execute("ALTER TABLE shops ADD COLUMN lat REAL")
+            db.execute("ALTER TABLE shops ADD COLUMN lon REAL")
+            db.execute("ALTER TABLE shops ADD COLUMN revision INTEGER NOT NULL DEFAULT 0")
         if "origin" not in {row[1] for row in db.execute("PRAGMA table_info(phrases)")}:
             db.execute("ALTER TABLE phrases ADD COLUMN origin TEXT NOT NULL DEFAULT 'user'")
             db.executemany("UPDATE phrases SET origin='seed' WHERE normalized=?",
@@ -142,6 +147,17 @@ class Shop(BaseModel):
     model_config = ConfigDict(str_strip_whitespace=True)
     nom: str = Field(min_length=1, max_length=90)
     adreca: str = Field(default="", max_length=150)
+    lat: float | None = Field(default=None, ge=-90, le=90)
+    lon: float | None = Field(default=None, ge=-180, le=180)
+    revision: int | None = Field(default=None, ge=0)
+
+    @model_validator(mode="after")
+    def check_location(self):
+        if (self.lat is None) != (self.lon is None) or (
+            ("lat" in self.model_fields_set) != ("lon" in self.model_fields_set)
+        ):
+            raise ValueError("Cal enviar latitud i longitud juntes")
+        return self
 
 
 def admin(authorization: str = Header(default="")):
@@ -177,7 +193,7 @@ def health():
 def listing(year):
     with closing(sqlite3.connect(DB)) as db:
         db.row_factory = sqlite3.Row
-        rows = db.execute("SELECT id,name AS nom,address AS adreca FROM shops WHERE year=? ORDER BY name COLLATE NOCASE", (year,))
+        rows = db.execute("SELECT id,name AS nom,address AS adreca,lat,lon,revision FROM shops WHERE year=? ORDER BY name COLLATE NOCASE", (year,))
         return {"year": year, "shops": [dict(row) for row in rows]}
 
 
@@ -265,10 +281,20 @@ def save(year, shop_id, shop, new):
     try:
         with closing(sqlite3.connect(DB)) as db, db:
             if new:
-                db.execute("INSERT INTO shops VALUES(?,?,?,?)", (shop_id, year, shop.nom, shop.adreca))
-            elif not db.execute("UPDATE shops SET name=?,address=? WHERE year=? AND id=?",
-                                (shop.nom, shop.adreca, year, shop_id)).rowcount:
-                raise HTTPException(404)
+                db.execute("INSERT INTO shops(id,year,name,address,lat,lon) VALUES(?,?,?,?,?,?)",
+                           (shop_id, year, shop.nom, shop.adreca, shop.lat, shop.lon))
+            else:
+                db.execute("BEGIN IMMEDIATE")
+                current = db.execute("SELECT lat,lon,revision FROM shops WHERE year=? AND id=?",
+                                     (year, shop_id)).fetchone()
+                if not current:
+                    raise HTTPException(404)
+                if shop.revision is not None and current[2] != shop.revision:
+                    raise HTTPException(412)
+                lat, lon = (shop.lat, shop.lon) if "lat" in shop.model_fields_set else current[:2]
+                db.execute("""UPDATE shops SET name=?,address=?,lat=?,lon=?,revision=revision+1
+                              WHERE year=? AND id=?""",
+                           (shop.nom, shop.adreca, lat, lon, year, shop_id))
     except sqlite3.IntegrityError:
         raise HTTPException(409)
     return listing(year)
